@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SETA 46 LIVE</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    html,body,#map{height:100%;margin:0}
+    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    #map{height:100vh}
+    .panel{
+      position:fixed;z-index:1000;left:12px;right:12px;top:12px;
+      background:rgba(255,255,255,.95);border-radius:14px;padding:12px 14px;
+      box-shadow:0 2px 14px rgba(0,0,0,.2)
+    }
+    .title{font-size:20px;font-weight:700}
+    .status{font-size:14px;margin-top:5px}
+    .ok{color:#16803a}.bad{color:#b42318}
+    .bus-icon{font-size:30px;text-align:center;line-height:34px}
+    .leaflet-control-attribution{font-size:9px}
+  </style>
+</head>
+<body>
+<div id="map"></div>
+<div class="panel">
+  <div class="title">🚌 SETA — LINEA 46</div>
+  <div id="status" class="status">Ricerca autobus in tempo reale…</div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const FEED = "https://proxy.busone.app/seta-re/gtfs-rt/vehicle-positions.json";
+const map = L.map("map").setView([44.65, 10.60], 10);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+let marker = null;
+let firstFix = true;
+
+const busIcon = L.divIcon({
+  className: "",
+  html: '<div class="bus-icon">🚌</div>',
+  iconSize: [36,36],
+  iconAnchor: [18,18]
+});
+
+function setStatus(text, ok=true) {
+  const el = document.getElementById("status");
+  el.textContent = text;
+  el.className = "status " + (ok ? "ok" : "bad");
+}
+
+async function update() {
+  try {
+    const r = await fetch(FEED + "?t=" + Date.now(), {cache:"no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const data = await r.json();
+
+    const buses = (data.entity || []).filter(e =>
+      e.vehicle && e.vehicle.trip && e.vehicle.trip.route_id === "RE46" &&
+      e.vehicle.position &&
+      Number.isFinite(e.vehicle.position.latitude) &&
+      Number.isFinite(e.vehicle.position.longitude)
+    );
+
+    if (!buses.length) {
+      if (marker) { map.removeLayer(marker); marker = null; }
+      setStatus("Nessun autobus della linea 46 attualmente rilevato dal feed.", false);
+      return;
+    }
+
+    // Se ci sono più mezzi sulla 46, mostra il primo e segnala quanti sono.
+    const v = buses[0].vehicle;
+    const p = v.position;
+    const latlng = [p.latitude, p.longitude];
+
+    if (!marker) marker = L.marker(latlng, {icon:busIcon}).addTo(map);
+    else marker.setLatLng(latlng);
+
+    const id = v.vehicle?.label || v.vehicle?.id || "—";
+    const direction = v.trip?.direction_id ?? "—";
+    const time = v.timestamp ? new Date(Number(v.timestamp)*1000).toLocaleTimeString("it-IT") : "—";
+
+    marker.bindPopup(
+      "<b>Linea 46</b><br>Autobus: " + id +
+      "<br>Ultimo GPS: " + time +
+      "<br>Mezzi rilevati: " + buses.length
+    );
+
+    if (firstFix) {
+      map.setView(latlng, 14);
+      firstFix = false;
+    }
+
+    setStatus("🟢 " + buses.length + " autobus rilevati · ultimo GPS " + time);
+  } catch (err) {
+    setStatus("Errore nel collegamento al feed realtime: " + err.message, false);
+  }
+}
+
+update();
+setInterval(update, 15000);
+</script>
+</body>
+</html>
